@@ -66,7 +66,7 @@ public class ScheduleController {
         return ResponseEntity.ok(schedules);
     }
 
-    @GetMapping("/me/weekly")
+    @GetMapping("/me")
    
     public ResponseEntity<ScheduleResponseDTO> getMyWeeklySchedule(
             @AuthenticationPrincipal UserDetailsImpl userDetails,

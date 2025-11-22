@@ -77,7 +77,7 @@ public class EmployeeController {
     // -------------------------------------------------------------------------
 
     @GetMapping("/me")
-    @PreAuthorize("isAuthenticated()")
+    
     public ResponseEntity<EmployeeProfileDTO> getMyProfile(@AuthenticationPrincipal UserDetailsImpl userDetails) {
         Long userId = userDetails.getId();
 

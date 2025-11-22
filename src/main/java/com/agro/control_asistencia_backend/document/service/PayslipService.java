@@ -1,10 +1,13 @@
 package com.agro.control_asistencia_backend.document.service;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.Collectors;
 
+import com.agro.control_asistencia_backend.document.model.dto.PayslipDTO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -89,15 +92,35 @@ public class PayslipService {
         payslip.setNetSalary(netSalary); // Salario Neto final
 
         // 4. Generar y Almacenar el PDF (Simulado)
-        String documentPath = documentService.generatePayslipPdf(payslip);
-        payslip.setDocumentPath(documentPath);
+        try {
+            String documentPath = documentService.generatePayslipPdf(payslip);
+            payslip.setDocumentPath(documentPath);
+        } catch (IOException e) {
+            throw new RuntimeException("Error al generar el PDF de la boleta de pago.", e);
+        }
 
         return payslipRepo.save(payslip);
     }
 
     @Transactional(readOnly = true)
-    public List<Payslip> getAllPayslips() {
-        return payslipRepo.findAll();
+    public List<PayslipDTO> getAllPayslips() {
+        return payslipRepo.findAll().stream().map(this::convertToDto).collect(Collectors.toList());
+    }
+
+    private PayslipDTO convertToDto(Payslip payslip) {
+        return new PayslipDTO(
+                payslip.getId(),
+                payslip.getEmployee().getFirstName() + " " + payslip.getEmployee().getLastName(),
+                payslip.getEmployee().getDni(),
+                payslip.getPayPeriodStart(),
+                payslip.getPayPeriodEnd(),
+                payslip.getTotalRegularMinutes(),
+                payslip.getTotalOvertimeMinutes(),
+                payslip.getRegularPay(),
+                payslip.getOvertimePay(),
+                payslip.getNetSalary(),
+                payslip.getDocumentPath()
+        );
     }
 
     @Transactional(readOnly = true)

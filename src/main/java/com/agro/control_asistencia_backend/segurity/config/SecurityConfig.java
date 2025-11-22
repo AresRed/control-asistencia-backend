@@ -96,10 +96,9 @@ public class SecurityConfig {
 
                 // 3. Configuración de Autorización
                 .authorizeHttpRequests(auth -> auth
-                    
+                        .requestMatchers("/api/employee/me", "/api/schedules/me", "/api/employee/managers").authenticated()
+                        .requestMatchers("/api/documents/**").authenticated()
                         .requestMatchers("/api/employee/**").hasAnyRole("ADMIN", "RRHH")
-                    
-
                         .anyRequest().permitAll());
 
         // 4. Agregar el filtro JWT (ya lo tienes correctamente)

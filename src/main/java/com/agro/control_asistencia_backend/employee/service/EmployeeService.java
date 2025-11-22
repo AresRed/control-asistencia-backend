@@ -224,9 +224,14 @@ public class EmployeeService {
 
     @Transactional(readOnly = true)
     public List<ManagerContactDTO> getManagersByRoles(String... roleNames) {
-        // Lógica para obtener managers (se mantiene igual)
-        // ...
-        return null; // Retorno temporal para evitar errores de compilación
+        return employeeRepository.findEmployeesByRoleNames(java.util.Arrays.asList(roleNames)).stream()
+            .map(employee -> new ManagerContactDTO(
+                employee.getId(),
+                employee.getFirstName() + " " + employee.getLastName(),
+                employee.getEmail(),
+                employee.getPhoneNumber()
+            ))
+            .collect(Collectors.toList());
     }
 
     @Transactional
@@ -327,4 +332,5 @@ public class EmployeeService {
         User user = employee.getUser();
         return user != null && user.isEnabled();
     }
+    
 }

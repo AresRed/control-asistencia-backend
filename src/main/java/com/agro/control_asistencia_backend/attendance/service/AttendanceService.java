@@ -18,8 +18,6 @@ import com.agro.control_asistencia_backend.document.model.dto.EmployeeStatusDTO;
 import com.agro.control_asistencia_backend.employee.model.entity.Employee;
 import com.agro.control_asistencia_backend.employee.repository.EmployeeRepository;
 
-
-
 @Service
 public class AttendanceService {
 
@@ -86,6 +84,27 @@ public class AttendanceService {
         return true;
     }
 
+    @Transactional
+    public AttendanceRecord processAttendanceRecord(Long employeeId, String deviceId, String location) {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new RuntimeException("Employee not found with ID: " + employeeId));
+
+        // Aquí podrías añadir validación de ubicación si es necesario
+        // if (!isLocationValid(latitude, longitude)) { ... }
+
+        String recordType = determineRecordType(employee);
+
+        AttendanceRecord newRecord = new AttendanceRecord();
+        newRecord.setEmployee(employee);
+        newRecord.setDeviceTimestamp(LocalDateTime.now()); // O ajusta según el dispositivo
+        newRecord.setSyncTimestamp(LocalDateTime.now());
+        newRecord.setRecordType(recordType);
+        // newRecord.setLatitude(latitude);
+        // newRecord.setLongitude(longitude);
+        
+        return attendanceRepository.save(newRecord);
+    }
+
     @Transactional(readOnly = true)
     public List<EmployeeStatusDTO> getDailyAttendanceStatus(LocalDate date) {
         List<Employee> employees = employeeRepository.findAll();
@@ -98,7 +117,8 @@ public class AttendanceService {
             dto.setEmployeeId(employee.getId());
             dto.setEmployeeCode(employee.getEmployeeCode());
             dto.setFullName(employee.getFirstName() + " " + employee.getLastName());
-            dto.setPosition(employee.getPosition().getName());            dto.setBiometricHash(employee.getBiometricHash());
+            dto.setPosition(employee.getPosition().getName());
+            dto.setBiometricHash(employee.getBiometricHash());
             dto.setReportDate(date);
 
             if (lastRecord.isEmpty() || lastRecord.get().getDeviceTimestamp().toLocalDate().isBefore(date)) {

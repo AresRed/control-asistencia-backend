@@ -1,237 +1,120 @@
 package com.agro.control_asistencia_backend.document.service;
 
-import java.io.File;
-import java.io.FileWriter;
+import com.agro.control_asistencia_backend.document.model.dto.DocumentDTO;
+import com.agro.control_asistencia_backend.document.model.entity.Document;
+import com.agro.control_asistencia_backend.document.repository.DocumentRepository;
+import com.agro.control_asistencia_backend.employee.model.entity.Employee;
+import com.agro.control_asistencia_backend.employee.repository.EmployeeRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+
 import java.io.IOException;
-import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
-
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
-
-import com.agro.control_asistencia_backend.document.model.dto.CertificateCreationDTO;
-import com.agro.control_asistencia_backend.document.model.dto.DocumentResponseDTO;
-import com.agro.control_asistencia_backend.document.model.entity.Document;
-import com.agro.control_asistencia_backend.document.model.entity.DocumentTemplate;
-import com.agro.control_asistencia_backend.document.model.entity.Payslip;
-import com.agro.control_asistencia_backend.document.repository.DocumentRepository;
-import com.agro.control_asistencia_backend.document.repository.DocumentTemplateRepository;
-import com.agro.control_asistencia_backend.employee.model.entity.Employee;
-import com.agro.control_asistencia_backend.employee.repository.EmployeeRepository;
-import com.agro.control_asistencia_backend.segurity.service.UserDetailsImpl;
 
 @Service
 public class DocumentService {
 
-        // Ruta donde se guardarán los archivos (definida en application.properties)
-        @Value("${file.upload-dir}")
-        private String uploadDir;
+    private final DocumentRepository documentRepository;
+    private final EmployeeRepository employeeRepository;
+    private final Path fileStorageLocation;
 
-        private final DocumentRepository documentRepository;
-        private final EmployeeRepository employeeRepository;
-        private final DocumentTemplateRepository templateRepository;
+    @Autowired
+    public DocumentService(DocumentRepository documentRepository, EmployeeRepository employeeRepository) {
+        this.documentRepository = documentRepository;
+        this.employeeRepository = employeeRepository;
+        this.fileStorageLocation = Paths.get("document-storage").toAbsolutePath().normalize();
 
-        public DocumentService(EmployeeRepository employeeRepository,
-                        DocumentTemplateRepository templateRepository,
-                        DocumentRepository documentRepository) {
-                this.employeeRepository = employeeRepository;
-                this.templateRepository = templateRepository;
-                this.documentRepository = documentRepository;
+        try {
+            Files.createDirectories(this.fileStorageLocation);
+        } catch (Exception ex) {
+            throw new RuntimeException("Could not create the directory where the uploaded files will be stored.", ex);
+        }
+    }
+
+    public DocumentDTO storeDocument(MultipartFile file, Long employeeId, String documentType) throws IOException {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new RuntimeException("Employee not found with id: " + employeeId));
+
+        String fileName = UUID.randomUUID().toString() + "_" + file.getOriginalFilename();
+        Path targetLocation = this.fileStorageLocation.resolve(fileName);
+        Files.copy(file.getInputStream(), targetLocation);
+
+        Document document = new Document();
+        document.setFileName(file.getOriginalFilename());
+        document.setFilePath(targetLocation.toString());
+        document.setDocumentType(documentType);
+        document.setUploadDate(LocalDate.now());
+        document.setEmployee(employee);
+
+        document = documentRepository.save(document);
+
+        return mapToDTO(document);
+    }
+
+    public List<DocumentDTO> getDocumentsByEmployeeId(Long employeeId) {
+        return documentRepository.findByEmployeeId(employeeId).stream()
+                .map(this::mapToDTO)
+                .collect(Collectors.toList());
+    }
+
+    public List<DocumentDTO> getAllDocuments() {
+        return documentRepository.findAll().stream()
+                .map(this::mapToDTO)
+                .collect(Collectors.toList());
+    }
+
+    private DocumentDTO mapToDTO(Document document) {
+        Employee employee = document.getEmployee();
+        String employeeName = (employee != null) ? employee.getFirstName() + " " + employee.getLastName() : "N/A";
+        String employeeCode = (employee != null) ? employee.getEmployeeCode() : "N/A";
+
+        return DocumentDTO.builder()
+                .id(document.getId())
+                .fileName(document.getFileName())
+                .documentType(document.getDocumentType())
+                .uploadDate(document.getUploadDate())
+                .downloadUrl("/api/documents/" + document.getId() + "/download")
+                .employeeName(employeeName)
+                .employeeCode(employeeCode)
+                .uploadedBy("Admin") // Asumiendo que el admin sube los documentos
+                .build();
+    }
+
+    public String generatePayslipPdf(com.agro.control_asistencia_backend.document.model.entity.Payslip payslip) throws IOException {
+        String fileName = "payslip_" + payslip.getEmployee().getId() + "_" + payslip.getPayPeriodEnd() + ".pdf";
+        Path targetLocation = this.fileStorageLocation.resolve(fileName);
+
+        com.itextpdf.kernel.pdf.PdfWriter writer = new com.itextpdf.kernel.pdf.PdfWriter(targetLocation.toString());
+        com.itextpdf.kernel.pdf.PdfDocument pdf = new com.itextpdf.kernel.pdf.PdfDocument(writer);
+        com.itextpdf.layout.Document document = new com.itextpdf.layout.Document(pdf);
+
+        document.add(new com.itextpdf.layout.element.Paragraph("Boleta de Pago"));
+        document.add(new com.itextpdf.layout.element.Paragraph("Empleado: " + payslip.getEmployee().getFirstName() + " " + payslip.getEmployee().getLastName()));
+        document.add(new com.itextpdf.layout.element.Paragraph("Periodo: " + payslip.getPayPeriodStart() + " - " + payslip.getPayPeriodEnd()));
+        document.add(new com.itextpdf.layout.element.Paragraph("Salario Neto: " + payslip.getNetSalary()));
+
+        document.close();
+
+        return targetLocation.toString();
+    }
+
+    public Optional<DocumentFile> getDocumentFile(Long documentId) throws IOException {
+        Optional<Document> documentOptional = documentRepository.findById(documentId);
+        if (documentOptional.isEmpty()) {
+            return Optional.empty();
         }
 
-        // ---------------------------------------------------------------------
-        // Lógica para Subir Archivos (Upload)
-        // ---------------------------------------------------------------------
-
-        @Transactional
-        public DocumentResponseDTO uploadDocument(Long employeeId, String documentType,
-                        MultipartFile file, UserDetailsImpl uploader) throws IOException {
-
-                // 1. Validar Empleado de destino
-                Employee employee = employeeRepository.findById(employeeId)
-                                .orElseThrow(() -> new RuntimeException(
-                                                "Empleado no encontrado con ID: " + employeeId));
-
-                // 2. Definir la ruta de almacenamiento
-                // Generamos un nombre único para evitar colisiones
-                String uniqueFileName = UUID.randomUUID().toString() + "_" + file.getOriginalFilename();
-                Path copyLocation = Paths.get(uploadDir + File.separator + uniqueFileName);
-
-                // Aseguramos que el directorio exista
-                Files.createDirectories(copyLocation.getParent());
-
-                // 3. Guardar el archivo en el sistema de archivos (simulación)
-                Files.copy(file.getInputStream(), copyLocation);
-
-                // 4. Guardar Metadatos en la DB
-                Document document = new Document();
-                document.setEmployee(employee);
-                document.setFileName(file.getOriginalFilename());
-                document.setDocumentType(documentType);
-                document.setContentType(file.getContentType());
-                document.setStoragePath(copyLocation.toString()); // Guardamos la ruta física
-                document.setUploadedBy(uploader.getUsername());
-
-                Document savedDoc = documentRepository.save(document);
-
-                // 5. Devolver DTO de Respuesta
-                return mapToDocumentResponseDTO(savedDoc);
-        }
-
-        // ---------------------------------------------------------------------
-        // Lógica para Descargar Archivos (Download)
-        // ---------------------------------------------------------------------
-
-        public Document getDocumentById(Long documentId) {
-                return documentRepository.findById(documentId)
-                                .orElseThrow(() -> new RuntimeException(
-                                                "Documento no encontrado con ID: " + documentId));
-        }
-
-        // ---------------------------------------------------------------------
-        // Auxiliares
-        // ---------------------------------------------------------------------
-        private DocumentResponseDTO mapToDocumentResponseDTO(Document doc) {
-                return DocumentResponseDTO.builder()
-                                .id(doc.getId())
-                                .fileName(doc.getFileName())
-                                .documentType(doc.getDocumentType())
-                                .employeeCode(doc.getEmployee().getEmployeeCode())
-                                .uploadDate(doc.getUploadDate())
-                                .downloadUrl("/api/documents/" + doc.getId() + "/download") // URL para descargar
-                                .build();
-        }
-
-        @Transactional
-        public DocumentResponseDTO generateDocument(Long employeeId, Long templateId, UserDetailsImpl user)
-                        throws IOException {
-
-                // 1. Obtener Empleado y Plantilla
-                Employee employee = employeeRepository.findById(employeeId)
-                                .orElseThrow(() -> new RuntimeException("Empleado no encontrado."));
-
-                DocumentTemplate template = templateRepository.findById(templateId)
-                                .orElseThrow(() -> new RuntimeException("Plantilla no encontrada."));
-
-                // 2. Definir la lógica de reemplazo de contenido (Simulación de la generación)
-                String content = "DOCUMENTO GENERADO A PARTIR DE PLANTILLA: " + template.getName() + "\n\n";
-                content += "A quien corresponda, se certifica que nuestro empleado:\n";
-                content += "Nombre: " + employee.getFirstName() + " " + employee.getLastName() + "\n";
-                content += "Código: " + employee.getEmployeeCode() + "\n";
-                content += "Cargo: " + employee.getPosition() + "\n";
-                content += "Fecha de generación: " + LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE);
-
-                // 3. Simular el guardado del archivo generado
-                String fileName = employee.getEmployeeCode() + "_" + template.getName().replaceAll("\\s+", "_") + "_"
-                                + System.currentTimeMillis() + ".txt";
-                Path copyLocation = Paths.get(uploadDir + File.separator + fileName);
-
-                // Escribir el contenido al archivo de texto simulado
-                try (PrintWriter out = new PrintWriter(new FileWriter(copyLocation.toFile()))) {
-                        out.print(content);
-                }
-
-                // 4. Guardar Metadatos en la DB (igual que en uploadDocument)
-                Document document = new Document();
-                document.setEmployee(employee);
-                document.setFileName(fileName);
-                document.setDocumentType(template.getName());
-                document.setContentType("text/plain"); // O el tipo de archivo real (application/pdf)
-                document.setStoragePath(copyLocation.toString());
-                document.setUploadedBy(user.getUsername());
-
-                Document savedDoc = documentRepository.save(document);
-
-                // 5. Devolver DTO de Respuesta
-                return mapToDocumentResponseDTO(savedDoc);
-        }
-
-        public String generatePayslipPdf(Payslip payslip) {
-
-                DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyyMM");
-                String period = payslip.getPayPeriodStart().format(formatter);
-
-                String fileName = String.format("%d_%s_Boleta.pdf",
-                                payslip.getEmployee().getId(),
-                                period);
-
-                String documentPath = "/payslips/" + fileName;
-                return documentPath;
-        }
-
-        @Transactional(readOnly = true)
-        public List<DocumentResponseDTO> getAllDocuments() {
-                return documentRepository.findAll().stream()
-                                .map(this::mapToDocumentResponseDTO)
-                                .collect(Collectors.toList());
-        }
-
-        @Transactional(readOnly = true)
-        public List<Document> getDocumentsByEmployeeCode(String employeeCode) {
-                // 1. Obtener el objeto Employee
-                Employee employee = employeeRepository.findByEmployeeCode(employeeCode)
-                                .orElseThrow(() -> new RuntimeException("Empleado no encontrado."));
-
-                // 2. Usar el repositorio para filtrar
-                return documentRepository.findByEmployee(employee);
-        }
-
-        private DocumentResponseDTO mapToResponseDTO(Document doc) {
-        
-                // Asumimos que la entidad Employee está cargada (EAGERLY o dentro de la transacción)
-                Employee employee = doc.getEmployee();
-                
-                return DocumentResponseDTO.builder()
-                        .id(doc.getId())
-                        .fileName(doc.getFileName())
-                        .documentType(doc.getDocumentType())
-                        // 💡 Mapear el código y el nombre del empleado a partir de la relación
-                        .employeeCode(employee.getEmployeeCode())
-                        .employeeName(employee.getFirstName() + " " + employee.getLastName()) 
-                        .uploadDate(doc.getUploadDate())
-                        // Generar la URL de descarga basada en el ID
-                        .downloadUrl("/api/documents/" + doc.getId() + "/download") 
-                        .build();
-            }
-        @Transactional
-        public DocumentResponseDTO createCertificateRecord(CertificateCreationDTO dto) {
-
-                Employee employee = employeeRepository.findById(dto.getEmployeeId())
-                                .orElseThrow(() -> new RuntimeException("Empleado no encontrado."));
-
-                Document doc = new Document();
-                doc.setEmployee(employee);
-                doc.setFileName(dto.getTitle() + "_" + dto.getIssueDate() + ".pdf"); // Generar un nombre de archivo
-                doc.setDocumentType(dto.getDocumentType());
-                doc.setContentType("application/pdf");
-                doc.setStoragePath(dto.getStoragePath()); // Usar la ruta del DTO
-                doc.setUploadedBy("SYSTEM/RRHH"); // Definir quién lo subió
-                // ... otros setters
-
-                Document savedDoc = documentRepository.save(doc);
-                return mapToResponseDTO(savedDoc); // Devolver el DTO limpio
-        }
-
-        @Transactional (readOnly = true)
-
-        public List<DocumentResponseDTO> getCertificatesByUserId(Long userId) {
-                Employee employee = employeeRepository.findByUserId(userId)
-                                .orElseThrow(() -> new RuntimeException("Perfil no encontrado."));
-
-                // Filtrar los documentos por empleado donde el documentType es 'CERTIFICADO'
-                return documentRepository.findByEmployee(employee).stream()
-                                .filter(d -> d.getDocumentType().toUpperCase().contains("CERTIFICADO")
-                                                || d.getDocumentType().toUpperCase().contains("DIPLOMA"))
-                                .map(this::mapToResponseDTO)
-                                .collect(Collectors.toList());
-        }
+        Document document = documentOptional.get();
+        Path path = Paths.get(document.getFilePath());
+        byte[] content = Files.readAllBytes(path);
+        return Optional.of(new DocumentFile(document.getFileName(), content));
+    }
 }
